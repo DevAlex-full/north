@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react'
+import React, { useState, useCallback, useRef } from 'react'
 import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert } from 'react-native'
 import { useFocusEffect } from 'expo-router'
 import { financialService } from '../../services/financial.service'
@@ -10,14 +10,35 @@ import { Select } from '../../components/ui/Select'
 import { Checkbox } from '../../components/ui/Checkbox'
 import { ProgressBar } from '../../components/ui/ProgressBar'
 import { EmptyState } from '../../components/ui/EmptyState'
+import { PeriodPicker, MONTH_NAMES } from '../../components/financeiro/PeriodPicker'
 import { COLORS, SPACING, FONT_SIZE, RADIUS } from '../../constants/theme'
 import { formatCurrency } from '../../utils/format'
-import { getTodayString, startOfDaySP, endOfDaySP, getWeekRangeSP, getMonthRangeSP, formatDateShort } from '../../utils/date'
+import {
+  getTodayString,
+  startOfDaySP,
+  endOfDaySP,
+  getWeekRangeSP,
+  getMonthRangeSP,
+  formatDateShort,
+  getWeekDatesSP,
+  addDaysToDateString,
+  addMonthsToDateString,
+} from '../../utils/date'
 
 type Period = 'day' | 'week' | 'month'
 
 const PERIOD_OPTIONS = [
   { label: 'Hoje', value: 'day' },
+  { label: 'Semana', value: 'week' },
+  { label: 'Mês', value: 'month' },
+]
+
+/**
+ * Opções do filtro de período da área de Finanças (indicadores do Resumo).
+ * O Extrato ("Transações") continua usando `PERIOD_OPTIONS`, intacto.
+ */
+const ANALYSIS_PERIOD_OPTIONS = [
+  { label: 'Dia', value: 'day' },
   { label: 'Semana', value: 'week' },
   { label: 'Mês', value: 'month' },
 ]
@@ -66,6 +87,43 @@ function getPeriodRange(period: Period): { startDate: string; endDate: string } 
   return { startDate: start.toISOString(), endDate: end.toISOString() }
 }
 
+/**
+ * Filtros históricos de Finanças — intervalo de datas CIVIS "YYYY-MM-DD"
+ * (calendário de São Paulo) correspondente ao período escolhido no Resumo:
+ * Dia = a própria data; Semana = domingo a sábado que contém a âncora;
+ * Mês = primeiro ao último dia do mês da âncora. Sem limite de histórico:
+ * qualquer dia/semana/mês com dados pode ser consultado.
+ */
+function getAnalysisRange(mode: Period, anchor: string): { startDate: string; endDate: string } {
+  if (mode === 'day') return { startDate: anchor, endDate: anchor }
+
+  if (mode === 'week') {
+    const week = getWeekDatesSP(anchor)
+    return { startDate: week[0], endDate: week[6] }
+  }
+
+  const [y, m] = anchor.split('-').map(Number)
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  return {
+    startDate: `${y}-${String(m).padStart(2, '0')}-01`,
+    endDate: `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
+  }
+}
+
+/** Rótulo do período exibido no Resumo (ex: "08/12/2026", "dezembro de 2026"). */
+function getAnalysisLabel(mode: Period, anchor: string): string {
+  const range = getAnalysisRange(mode, anchor)
+  const short = (dayString: string) => formatDateShort(startOfDaySP(dayString))
+
+  if (mode === 'day') {
+    return anchor === getTodayString() ? `Hoje · ${short(anchor)}` : short(anchor)
+  }
+  if (mode === 'week') return `${short(range.startDate)} – ${short(range.endDate)}`
+
+  const [y, m] = anchor.split('-').map(Number)
+  return `${MONTH_NAMES[m - 1]} de ${y}`
+}
+
 export default function FinanceiroScreen() {
   const [period, setPeriod] = useState<Period>('day')
   const [summary, setSummary] = useState<any>({})
@@ -76,6 +134,15 @@ export default function FinanceiroScreen() {
   const [showModal, setShowModal] = useState(false)
   const [showGoalModal, setShowGoalModal] = useState(false)
   const [suggestion, setSuggestion] = useState<any>(null)
+
+  // Filtro de período do Resumo (Finanças): âncora é sempre uma data civil
+  // "YYYY-MM-DD" em São Paulo; começa no dia atual e pode navegar livremente
+  // por qualquer período histórico. Não interfere no Extrato.
+  const [analysisMode, setAnalysisMode] = useState<Period>('day')
+  const [analysisAnchor, setAnalysisAnchor] = useState(getTodayString())
+  const [showPeriodPicker, setShowPeriodPicker] = useState(false)
+  /** Evita que uma resposta antiga sobrescreva o período escolhido por último. */
+  const loadSeq = useRef(0)
 
   // Form state
   const [type, setType] = useState('INCOME')
@@ -95,14 +162,18 @@ export default function FinanceiroScreen() {
   const [goalTarget, setGoalTarget] = useState('')
 
   const load = async () => {
+    const seq = ++loadSeq.current
     try {
       const range = getPeriodRange(period)
+      const analysisRange = getAnalysisRange(analysisMode, analysisAnchor)
       const [s, t, c, g] = await Promise.all([
-        financialService.getSummary(period),
+        financialService.getSummaryByRange(analysisRange.startDate, analysisRange.endDate),
         financialService.getTransactions(range),
         financialService.getCategories(),
         financialService.getDailyGoal(),
       ])
+      // Navegação rápida entre períodos: só a última resposta atualiza a tela.
+      if (seq !== loadSeq.current) return
       setSummary(s)
       setTransactions(t)
       setCategories(c)
@@ -113,7 +184,18 @@ export default function FinanceiroScreen() {
     setRefreshing(false)
   }
 
-  useFocusEffect(useCallback(() => { load() }, [period]))
+  useFocusEffect(useCallback(() => { load() }, [period, analysisMode, analysisAnchor]))
+
+  /** Navega um período para trás (-1) ou para frente (+1), atravessando meses e anos. */
+  const shiftAnalysis = (direction: 1 | -1) => {
+    setAnalysisAnchor(current => {
+      if (analysisMode === 'day') return addDaysToDateString(current, direction)
+      if (analysisMode === 'week') return addDaysToDateString(current, direction * 7)
+      return addMonthsToDateString(current, direction)
+    })
+  }
+
+  const analysisLabel = getAnalysisLabel(analysisMode, analysisAnchor)
 
   const catOptions = categories
     .filter(c => c.type === type)
@@ -285,9 +367,34 @@ export default function FinanceiroScreen() {
           ))}
         </View>
 
-        {/* Resumo */}
+        {/* Resumo — filtros de período (dia/semana/mês) com navegação livre pelo histórico */}
         <Card>
-          <Text style={styles.sectionTitle}>📊 Resumo — {periodLabel}</Text>
+          <Text style={styles.sectionTitle}>📊 Resumo</Text>
+          <View style={styles.periodRow}>
+            {ANALYSIS_PERIOD_OPTIONS.map(p => (
+              <TouchableOpacity
+                key={p.value}
+                onPress={() => setAnalysisMode(p.value as Period)}
+                style={[styles.periodBtn, analysisMode === p.value && styles.periodActive]}
+              >
+                <Text style={[styles.periodText, analysisMode === p.value && { color: COLORS.primary }]}>
+                  {p.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <View style={styles.analysisNav}>
+            <TouchableOpacity onPress={() => shiftAnalysis(-1)} style={styles.analysisArrow}>
+              <Text style={styles.analysisArrowText}>‹</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setShowPeriodPicker(true)} style={styles.analysisLabelWrapper}>
+              <Text style={styles.analysisLabelText}>{analysisLabel}</Text>
+              <Text style={styles.analysisHint}>Toque para escolher a data</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => shiftAnalysis(1)} style={styles.analysisArrow}>
+              <Text style={styles.analysisArrowText}>›</Text>
+            </TouchableOpacity>
+          </View>
           <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
             <View style={{ alignItems: 'center' }}>
               <Text style={{ color: COLORS.textMuted, fontSize: FONT_SIZE.xs, marginBottom: 4 }}>Entradas</Text>
@@ -402,6 +509,15 @@ export default function FinanceiroScreen() {
         <Input label="Meta diária (R$)" value={goalTarget} onChangeText={setGoalTarget} placeholder="150,00" keyboardType="decimal-pad" />
         <Button title="Salvar" onPress={saveGoal} size="lg" style={{ marginTop: SPACING.sm }} />
       </Modal>
+
+      {/* Seletor de período do Resumo (Finanças) — dia, semana ou mês de qualquer período histórico. */}
+      <PeriodPicker
+        visible={showPeriodPicker}
+        mode={analysisMode}
+        anchor={analysisAnchor}
+        onClose={() => setShowPeriodPicker(false)}
+        onSelect={dayString => setAnalysisAnchor(dayString)}
+      />
     </View>
   )
 }
@@ -415,5 +531,11 @@ const styles = StyleSheet.create({
   periodBtn: { flex: 1, paddingVertical: SPACING.sm, alignItems: 'center', borderRadius: RADIUS.md, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
   periodActive: { borderColor: COLORS.primary, backgroundColor: COLORS.primary + '22' },
   periodText: { color: COLORS.textSecondary, fontWeight: '600', fontSize: FONT_SIZE.sm },
+  analysisNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: SPACING.md },
+  analysisArrow: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: RADIUS.md, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
+  analysisArrowText: { color: COLORS.primary, fontSize: FONT_SIZE.xl, fontWeight: '800', lineHeight: FONT_SIZE.xl + 4 },
+  analysisLabelWrapper: { flex: 1, alignItems: 'center', paddingHorizontal: SPACING.sm },
+  analysisLabelText: { color: COLORS.text, fontSize: FONT_SIZE.md, fontWeight: '800', textAlign: 'center' },
+  analysisHint: { color: COLORS.textMuted, fontSize: FONT_SIZE.xs, marginTop: 2 },
   typeBtn: { flex: 1, padding: SPACING.md, borderRadius: RADIUS.md, alignItems: 'center', borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
 })

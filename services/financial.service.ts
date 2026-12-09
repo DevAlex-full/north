@@ -52,6 +52,18 @@ export const financialService = {
     return r.data
   },
 
+  /**
+   * Filtros históricos de Finanças — datas CIVIS "YYYY-MM-DD" (calendário de
+   * São Paulo), início inclusivo; o backend calcula o limite final exclusivo
+   * e reutiliza o mesmo cálculo de resumo dos períodos ancorados em "hoje".
+   */
+  async getSummaryByRange(startDate: string, endDate: string): Promise<FinancialSummary> {
+    const r = await api.get<FinancialSummary>('/financial/summary', {
+      params: { startDate, endDate },
+    })
+    return r.data
+  },
+
   async getDailyGoal(date?: string): Promise<DailyGoal | null> {
     const r = await api.get<DailyGoal | null>('/financial/daily-goal', { params: { date } })
     return r.data

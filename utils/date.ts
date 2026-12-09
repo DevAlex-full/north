@@ -113,6 +113,33 @@ export function startOfDaySP(dayString: string): Date {
   return new Date(naiveUTCMidnight.getTime() - offsetMinutes * 60000)
 }
 
+/**
+ * Desloca uma data civil "YYYY-MM-DD" por `days` dias (pode ser negativo).
+ * Aritmética pura de calendário (meio-dia UTC como ponto fixo), sem depender
+ * do fuso do dispositivo — usada pela navegação de dia/semana em Finanças.
+ */
+export function addDaysToDateString(dayString: string, days: number): string {
+  const [y, m, d] = safeDayString(dayString).split('-').map(Number)
+  const utc = new Date(Date.UTC(y, m - 1, d, 12))
+  utc.setUTCDate(utc.getUTCDate() + days)
+  return `${utc.getUTCFullYear()}-${pad(utc.getUTCMonth() + 1)}-${pad(utc.getUTCDate())}`
+}
+
+/**
+ * Desloca uma data civil "YYYY-MM-DD" por `months` meses (pode ser negativo),
+ * atravessando anos normalmente. Se o dia não existir no mês de destino
+ * (ex: 31/01 - 1 mês), usa o último dia válido desse mês.
+ */
+export function addMonthsToDateString(dayString: string, months: number): string {
+  const [y, m, d] = safeDayString(dayString).split('-').map(Number)
+  const total = y * 12 + (m - 1) + months
+  const year = Math.floor(total / 12)
+  const month = ((total % 12) + 12) % 12 // 0-11
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  const day = Math.min(d, lastDay)
+  return `${year}-${pad(month + 1)}-${pad(day)}`
+}
+
 /** Instante exato de 23:59:59.999 do dia "YYYY-MM-DD" em São Paulo. */
 export function endOfDaySP(dayString: string): Date {
   const start = startOfDaySP(dayString)
