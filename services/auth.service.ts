@@ -1,4 +1,4 @@
-import api from './api'
+import api, { setAuthTokens, clearAuthSession, hasAccessToken } from './api'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
 export interface LoginData { email: string; password: string }
@@ -6,28 +6,29 @@ export interface RegisterData { name: string; email: string; password: string }
 
 export const authService = {
   async login(data: LoginData) {
-    await AsyncStorage.multiRemove(['@north:token', '@north:refreshToken', '@north:user'])
+    await clearAuthSession()
 
     const res = await api.post('/auth/login', data)
 
-    await AsyncStorage.setItem('@north:token', res.data.accessToken)
-    await AsyncStorage.setItem('@north:refreshToken', res.data.refreshToken)
+    // setAuthTokens atualiza o disco E o cache em memória usado pelo
+    // interceptor de `api.ts` — gravar só no AsyncStorage deixaria o
+    // cache com o token antigo (ou nulo) após o login.
+    await setAuthTokens(res.data.accessToken, res.data.refreshToken)
     await AsyncStorage.setItem('@north:user', JSON.stringify(res.data.user))
 
     return res.data
-  },  
+  },
 
   async register(data: RegisterData) {
     const res = await api.post('/auth/register', data)
-    await AsyncStorage.setItem('@north:token', res.data.accessToken)
-    await AsyncStorage.setItem('@north:refreshToken', res.data.refreshToken)
+    await setAuthTokens(res.data.accessToken, res.data.refreshToken)
     await AsyncStorage.setItem('@north:user', JSON.stringify(res.data.user))
     return res.data
   },
 
   async logout() {
     try { await api.post('/auth/logout') } catch { }
-    await AsyncStorage.multiRemove(['@north:token', '@north:refreshToken', '@north:user'])
+    await clearAuthSession()
   },
 
   async getMe() {
@@ -56,7 +57,6 @@ export const authService = {
   },
 
   async isAuthenticated() {
-    const token = await AsyncStorage.getItem('@north:token')
-    return !!token
+    return hasAccessToken()
   },
 }

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react'
+import React, { useState, useCallback, useMemo } from 'react'
 import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity } from 'react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useLeadStore } from '../stores/lead.store'
@@ -11,7 +11,7 @@ import { Badge } from '../components/ui/Badge'
 import { ActivityTimeline } from '../components/ui/ActivityTimeline'
 import { COLORS, SPACING, FONT_SIZE, RADIUS } from '../constants/theme'
 import { formatCurrency } from '../utils/format'
-import { formatDateShort } from '../utils/date'
+import { formatDateShort, getTodayString } from '../utils/date'
 import {
   getCommercialMetrics,
   groupFollowUpsByUrgency,
@@ -39,13 +39,20 @@ export default function DashboardComercialScreen() {
   const { projects, fetchProjects } = useProjectStore()
   const { activities, isLoading: activitiesLoading, fetchActivities } = useActivityStore()
 
-  const clientProjects = projects.filter((p) => p.kind === 'CLIENT')
-  const projectIds = clientProjects.map((p) => p.id)
+  // Chave do dia civil em São Paulo. As derivações abaixo que dependem de
+  // "agora"/"hoje" (métricas, saúde, entregas, follow-ups e pendências) usam
+  // esta chave como dependência: quando o dia vira, a memoização é invalidada
+  // na próxima renderização, exatamente como antes da otimização, sem
+  // depender de novos dados chegarem do servidor.
+  const todayKey = getTodayString()
+
+  const clientProjects = useMemo(() => projects.filter((p) => p.kind === 'CLIENT'), [projects])
+  const projectIds = useMemo(() => clientProjects.map((p) => p.id), [clientProjects])
   const { financeByProjectId, reload: reloadFinance } = useProjectsFinance(projectIds)
 
   // Fase 4.4C — Resumo de Follow-ups em 3 baldes, consumindo exclusivamente useFollowUps()
   const { followUps, isLoading: followUpsLoading, reload: reloadFollowUps } = useFollowUps(FOLLOW_UP_WINDOW_DAYS)
-  const followUpGroups = groupFollowUpsByUrgency(followUps)
+  const followUpGroups = useMemo(() => groupFollowUpsByUrgency(followUps), [followUps, todayKey])
 
   const [refreshing, setRefreshing] = useState(false)
 
@@ -56,19 +63,27 @@ export default function DashboardComercialScreen() {
 
   useFocusEffect(useCallback(() => { load() }, []))
 
-  const metrics = getCommercialMetrics(leads, projects, financeByProjectId)
+  const metrics = useMemo(
+    () => getCommercialMetrics(leads, projects, financeByProjectId),
+    [leads, projects, financeByProjectId, todayKey]
+  )
 
   // Fase 4.5 — Dashboard Operacional: saúde da operação, prioridades do dia e próximas entregas.
   // Tudo calculado em utils/commercial.ts a partir de leads/projects já carregados — nenhuma
-  // chamada nova, nenhum dado novo.
-  const health = getOperationalHealth(leads, projects)
-  const pendingSubtasks = getPendingSubtasksSummary(projects)
-  const projectsWithNextAction = getProjectsWithNextAction(projects)
-  const upcomingDeliveries = getUpcomingDeliveries(projects)
+  // chamada nova, nenhum dado novo. Memoização evita repetir as derivações em renderizações de
+  // pull-to-refresh ou de tela que não alteraram suas entradas, preservando as mesmas funções e
+  // resultados. `todayKey` entra apenas nas que dependem da data atual.
+  const health = useMemo(() => getOperationalHealth(leads, projects), [leads, projects, todayKey])
+  const pendingSubtasks = useMemo(() => getPendingSubtasksSummary(projects), [projects])
+  const projectsWithNextAction = useMemo(() => getProjectsWithNextAction(projects), [projects])
+  const upcomingDeliveries = useMemo(() => getUpcomingDeliveries(projects), [projects, todayKey])
 
   // Fase 5.1 — Pendências consolidadas (mesmos dados já carregados acima; nenhuma chamada nova)
-  const pendencies = buildPendencies({ leads, projects, followUps })
-  const pendencyCounts = countPendenciesByPriority(pendencies)
+  const pendencies = useMemo(
+    () => buildPendencies({ leads, projects, followUps }),
+    [leads, projects, followUps, todayKey]
+  )
+  const pendencyCounts = useMemo(() => countPendenciesByPriority(pendencies), [pendencies])
 
   const closingRateLabel = `${metrics.closingRate.toFixed(0)}%`
   const conversionRateLabel = `${metrics.conversionRate.toFixed(0)}%`
