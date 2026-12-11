@@ -1,3 +1,4 @@
+import axios from 'axios'
 import { create } from 'zustand'
 import { authService } from '../services/auth.service'
 
@@ -29,8 +30,24 @@ export const useAuthStore = create<AuthStore>((set) => ({
       } else {
         set({ user: null, isAuthenticated: false })
       }
-    } catch {
-      set({ user: null, isAuthenticated: false })
+    } catch (error) {
+      // Falha TEMPORÁRIA (rede, timeout ou HTTP 5xx) não encerra a sessão:
+      // os tokens continuam no dispositivo e a próxima tentativa pode
+      // renová-los (o refresh single-flight continua sendo o único mecanismo,
+      // em `services/api.ts`). Só encerramos quando a falha é definitiva
+      // (HTTP 4xx — inclui refresh com token inválido/expirado, que já apaga
+      // os tokens lá) ou quando não existe contexto de sessão válido.
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined
+      const isTemporaryFailure =
+        axios.isAxiosError(error) && (status === undefined || status >= 500)
+
+      if (isTemporaryFailure && (await authService.isAuthenticated())) {
+        // Preserva o usuário já carregado; em partida fria ele continua
+        // `null` (nenhum usuário fictício é criado).
+        set({ isAuthenticated: true })
+      } else {
+        set({ user: null, isAuthenticated: false })
+      }
     } finally {
       set({ isLoading: false })
     }
