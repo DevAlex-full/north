@@ -18,6 +18,7 @@ const MENU_ITEMS = [
   { icon: '👔', label: 'Empregos', subtitle: 'Vagas em andamento', route: '/empregos' },
   { icon: '📝', label: 'Conteúdo', subtitle: 'Instagram e LinkedIn', route: '/conteudo' },
   { icon: '🏆', label: 'Metas 90 dias', subtitle: 'Seus grandes objetivos', route: '/metas' },
+  { icon: '🤖', label: 'Automações', subtitle: 'Tarefas, atividades e avisos automáticos', route: '/automacoes' },
   { icon: '⚙️', label: 'Configurações', subtitle: 'Perfil e preferências', route: '/configuracoes' },
 ]
 

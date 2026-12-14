@@ -6,6 +6,7 @@ import { authService } from '../services/auth.service'
 import { useAuthStore } from '../stores/auth.store'
 import { useUpdateStore } from '../stores/update.store'
 import { syncNotifications, NotificationSettings } from '../hooks/useNotifications'
+import { registerDevicePushToken } from '../services/push-token.service'
 import { usePendencyNotifications } from '../hooks/usePendencyNotifications'
 import { Card } from '../components/ui/Card'
 import { Button } from '../components/ui/Button'
@@ -164,6 +165,11 @@ export default function ConfiguracoesScreen() {
 
       // 2. Sincroniza de fato no dispositivo: pede permissão, agenda ou cancela
       const { granted } = await syncNotifications(notifEnabled, buildNotificationSettings())
+
+      // Fase 7.1 — a permissão já foi concedida aqui: registra/atualiza o
+      // token de push para as automações (best-effort, sem duplicar os
+      // agendamentos locais acima).
+      if (granted) await registerDevicePushToken()
 
       if (notifEnabled && !granted) {
         Alert.alert(

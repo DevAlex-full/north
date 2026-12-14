@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { create } from 'zustand'
 import { authService } from '../services/auth.service'
+import { registerDevicePushToken, unregisterDevicePushToken } from '../services/push-token.service'
 
 interface User { id: string; name: string; email: string }
 
@@ -27,6 +28,9 @@ export const useAuthStore = create<AuthStore>((set) => ({
       if (auth) {
         const user = await authService.getMe()
         set({ user, isAuthenticated: true })
+        // Fase 7.1 — revalida o token de push em cada abertura do app, sem
+        // pedir permissão (a restauração da sessão nunca abre prompt novo).
+        await registerDevicePushToken()
       } else {
         set({ user: null, isAuthenticated: false })
       }
@@ -56,14 +60,21 @@ export const useAuthStore = create<AuthStore>((set) => ({
   login: async (email, password) => {
     const res = await authService.login({ email, password })
     set({ user: res.user, isAuthenticated: true })
+    // Fase 7.1 — registro best-effort do token de push (pode pedir permissão;
+    // falha nunca impede o login).
+    await registerDevicePushToken({ requestPermission: true })
   },
 
   register: async (name, email, password) => {
     const res = await authService.register({ name, email, password })
     set({ user: res.user, isAuthenticated: true })
+    await registerDevicePushToken({ requestPermission: true })
   },
 
   logout: async () => {
+    // Fase 7.1 — desativa o token de push ANTES de apagar a sessão: a rota
+    // exige JWT e o backend só desativa o token que ainda pertence ao dono.
+    await unregisterDevicePushToken()
     await authService.logout()
     set({ user: null, isAuthenticated: false })
   },

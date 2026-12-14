@@ -68,14 +68,29 @@ npm install -g eas-cli
 # Login no Expo
 eas login
 
-# Configure o projeto
+# Configure o projeto (só na primeira vez)
 eas build:configure
 
 # Gere o APK (preview)
 eas build --platform android --profile preview
 ```
 
-Após o build, baixe o `.apk` e instale manualmente no Android.
+> Equivalente ao script do projeto: `npm run build:android`.
+
+Depois do build, baixe o `.apk` e instale manualmente no Android.
+
+**Perfil `preview` (`eas.json`)**: `android.buildType: apk`, `distribution: internal`,
+`channel: preview`. É um APK de teste — não é o artefato da Play Store (esse é o
+perfil `production`, que gera `.aab`).
+
+**Endpoint em build instalado**: o APK Preview ignora `EXPO_PUBLIC_API_URL` e usa
+sempre o endpoint fixo de produção (`https://north-back.onrender.com/api/v1`,
+definido em `services/api.ts`). Ou seja: o APK Preview só funciona se o backend
+com a Fase 7.1 já estiver publicado — e ele aponta para **produção**, não para
+homologação.
+
+**OTA**: `runtimeVersion.policy = appVersion` e canal `preview` — uma OTA só
+serve para apps da mesma `version` (`1.0.1`) no canal correspondente.
 
 ---
 
@@ -136,6 +151,8 @@ hooks/                    # Custom hooks
 | Empregos | Vagas acompanhadas |
 | Conteúdo | Plano editorial |
 | Configurações | Perfil, metas, notificações |
+| Automações | Lista, criação/edição e histórico de execuções |
+| Detalhe da execução | Ações, status real do push e reexecução |
 
 ---
 
